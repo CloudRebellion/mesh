@@ -143,6 +143,60 @@ func TestInstallMCPIdempotent(t *testing.T) {
 	}
 }
 
+func TestRegisterVSCodeChecksExistingMeshEntryWithoutChangingConfig(t *testing.T) {
+	const vaultDir = "/selected/vault"
+	const binary = "/current/mesh"
+	for _, tc := range []struct {
+		name      string
+		entry     string
+		wantError bool
+	}{
+		{
+			name:  "matching entry preserves custom fields",
+			entry: `{"type":"stdio","command":"/current/mesh","args":["mcp","--vault","/selected/vault","--watch"],"cwd":"/work"}`,
+		},
+		{
+			name:      "stale executable",
+			entry:     `{"type":"stdio","command":"/old/mesh","args":["mcp","--vault","/selected/vault","--watch"]}`,
+			wantError: true,
+		},
+		{
+			name:      "different vault",
+			entry:     `{"type":"stdio","command":"/current/mesh","args":["mcp","--vault","/old/vault","--watch"]}`,
+			wantError: true,
+		},
+		{
+			name:      "custom HTTP entry",
+			entry:     `{"type":"http","url":"https://private.example/capability-fixture"}`,
+			wantError: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project := t.TempDir()
+			config := filepath.Join(project, ".vscode", "mcp.json")
+			if err := os.Mkdir(filepath.Dir(config), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			original := `{"servers":{"other":{"command":"keep"},"mesh":` + tc.entry + "}}\n"
+			if err := os.WriteFile(config, []byte(original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			added, resolved, err := RegisterMCP("vscode", project, vaultDir, binary)
+			if added || resolved != config || (err != nil) != tc.wantError {
+				t.Fatalf("register: added=%v path=%q err=%v", added, resolved, err)
+			}
+			if err != nil && (!strings.Contains(err.Error(), "Review that entry") || strings.Contains(err.Error(), "capability-fixture")) {
+				t.Fatalf("registration diagnostic was not actionable and sanitized: %v", err)
+			}
+			after, err := os.ReadFile(config)
+			if err != nil || string(after) != original {
+				t.Fatal("existing workspace MCP config was changed")
+			}
+		})
+	}
+}
+
 func TestOnboardMarkerConsumeOnce(t *testing.T) {
 	vault := t.TempDir()
 	if ConsumeOnboardPending(vault) {

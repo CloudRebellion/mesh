@@ -135,7 +135,7 @@ func TestJoinReceiptNamesConflictsAndRefusals(t *testing.T) {
 func TestJoinPrintsDurableReceiptBeforeReportingIndexFailure(t *testing.T) {
 	indexErr := errors.New("owner did not catch up")
 	out, err := capture(t, func() error {
-		return finishJoin(context.Background(), "/joined-vault", meshclient.Summary{
+		return finishJoin(context.Background(), "/joined-vault", "", meshclient.Summary{
 			Head: "abcdef1234567890", Pulled: 2,
 		}, func(context.Context, string, string) error { return indexErr })
 	})

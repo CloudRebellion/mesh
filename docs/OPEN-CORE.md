@@ -65,12 +65,13 @@ internal/flarereport
 # tests that need a running pro hub
 cmd/mesh/conflicts_test.go  cmd/mesh/cli_receipts_test.go
 cmd/mesh/resolve_ordering_test.go  cmd/mesh/sync_local_reconcile_test.go
-cmd/mesh/ui_signin_pro_test.go
+cmd/mesh/ui_signin_pro_test.go  cmd/mesh/browser_handoff_viewer_pro_test.go
 internal/web/pending_repository_lock_pro_test.go
 pkg/meshclient/e2e_test.go  pkg/meshclient/events_test.go  pkg/meshclient/tombstone_test.go
+scripts/team-access-native.browser.mjs  scripts/team-access-panel.browser.mjs
 
 # files that build or run the pro hub
-docker-compose.yml  deploy/Dockerfile.hub  deploy/entrypoint.sh  deploy/hub-image.sh
+docker-compose.yml  deploy/Dockerfile.hub  deploy/entrypoint.sh  deploy/hub-image.sh  deploy/ovh
 
 # internal-only docs
 docs/S1-PLAN.md  docs/S2-PLAN.md  docs/M3-PLAN.md  docs/SPEC.md  deploy/DEPLOY.md
@@ -121,6 +122,11 @@ repository:
    of any tracked file, a secret anywhere in the history, or a core that does not build
    and test-compile on its own.
 3. Dry-run by default; publishing is an explicit, deliberate operator action.
+4. When source-control migration prevents the filtered source from extending the
+   existing public history, the reviewed v0.42.32 release preserves the public
+   ancestry and existing version tags with a single fast-forward commit of the
+   exact filtered tree. Both histories are checked independently before release;
+   no existing public path may disappear without upstream review.
 
 One consequence for contributors: commits from before 2026-06-30 (when the boundary was
 fixed) were written against packages that are now stripped, so an old commit checked out

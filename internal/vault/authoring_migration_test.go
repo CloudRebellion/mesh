@@ -19,7 +19,11 @@ func migrationFixture(t *testing.T, root, id string) (MigrationRequest, string) 
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, rel), []byte(content), 0o640); err != nil {
+	path := filepath.Join(root, rel)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
 		t.Fatal(err)
 	}
 	spec := completeSpec(t, TypeDecision, "Historical "+id)

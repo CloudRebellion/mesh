@@ -58,6 +58,9 @@ func (s Summary) HeadlineLines() []string {
 		lines = append(lines, fmt.Sprintf("  %d more changed note(s) are still queued and NOT on the hub yet "+
 			"(one round pushes a bounded batch); run `mesh sync` again to send them", s.Remaining))
 	}
+	if s.AccessRefreshPending {
+		lines = append(lines, "  access refresh continues in the next sync round")
+	}
 	if len(s.Blocked) > 0 {
 		lines = append(lines, fmt.Sprintf("  %d note(s) blocked by local content checks; NOT uploaded", len(s.Blocked)))
 	}

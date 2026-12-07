@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/bright-interaction/mesh/internal/index"
 	"github.com/bright-interaction/mesh/internal/onboarding"
+	"github.com/bright-interaction/mesh/internal/vault"
 )
 
 // The automatic onboarding path, end to end: `mesh install` builds the first index and
@@ -275,6 +277,33 @@ func TestInstallIsTruthfulWhenNotesWereDropped(t *testing.T) {
 			t.Errorf("install reported dropped notes on a clean vault:\n%s", out)
 		}
 	})
+}
+
+func TestInstallRefusesInvalidVaultBeforeRegistering(t *testing.T) {
+	parent := t.TempDir()
+	project := t.TempDir()
+	for _, name := range []string{"missing-vault", "note.md"} {
+		t.Run(name, func(t *testing.T) {
+			root := filepath.Join(parent, name)
+			if name == "note.md" {
+				if err := os.WriteFile(root, []byte("# A note\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := runCLI(t, installCmd(), root, "--dir", project, "--client", "vscode")
+			if !errors.Is(err, vault.ErrNoVault) || strings.Contains(out, "Done.") {
+				t.Fatalf("wrong-root install: %v, output %q", err, out)
+			}
+			if _, err := os.Lstat(filepath.Join(project, ".vscode")); !os.IsNotExist(err) {
+				t.Fatalf("wrong-root install touched the agent configuration: %v", err)
+			}
+			if name == "missing-vault" {
+				if _, err := os.Lstat(root); !os.IsNotExist(err) {
+					t.Fatalf("install created the missing vault: %v", err)
+				}
+			}
+		})
+	}
 }
 
 func TestInstallArmsOneTimeMCPWelcomeForNonClaudeClient(t *testing.T) {

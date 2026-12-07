@@ -11,6 +11,7 @@
   <base href="__MESH_BASE__">
   <title>Mesh</title>
   <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/team.css">
 </head>
 <body>
   <aside id="update-banner" class="update-banner mesh-update-web" role="status" aria-live="polite" hidden>
@@ -53,6 +54,7 @@
       <li><button class="nav" data-view="dashboard">Dashboard</button></li>
       <li><button class="nav" data-view="review">Review<span id="review-badge" class="nav-badge" hidden></span></button></li>
       <li><button class="nav" data-view="settings">Settings</button></li>
+      __MESH_TEAM_ACCESS__
       <li><button class="nav" data-view="docs">Docs</button></li>
       <li><button class="nav" data-view="api">API</button></li>
     </ul>
@@ -111,6 +113,7 @@
     <section class="panel-view" data-panel="dashboard" hidden></section>
     <section class="panel-view" data-panel="review" hidden></section>
     <section class="panel-view" data-panel="settings" hidden></section>
+    <section class="panel-view" data-panel="team" hidden></section>
     <section class="panel-view" data-panel="docs" hidden></section>
     <section class="panel-view" data-panel="api" hidden></section>
   </main>
@@ -156,6 +159,7 @@
   <script src="assets/dashboard.js" defer></script>
   <script src="assets/review.js" defer></script>
   <script src="assets/settings.js" defer></script>
+  <script src="assets/team.js" defer></script>
   <script src="assets/docs.js" defer></script>
   <script src="assets/api.js" defer></script>
   <script src="assets/shell.js" defer></script>

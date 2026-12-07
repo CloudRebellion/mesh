@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/bright-interaction/mesh/internal/shellpath"
 	"github.com/bright-interaction/mesh/internal/syncproto"
 	"github.com/bright-interaction/mesh/pkg/meshclient"
 	"net/http"
@@ -242,5 +243,141 @@ func TestBrowserCommandsRegisteredAndCompletionDoesNotReadCredentials(t *testing
 	}
 	if !strings.Contains(out.String(), "print-url") {
 		t.Fatal("completion missing manual fallback")
+	}
+}
+
+func TestBrowserCommandsUseExplicitViewerPin(t *testing.T) {
+	const viewer = "https://fixture.example"
+	for _, destination := range []string{"vault", "team"} {
+		t.Run(destination, func(t *testing.T) {
+			var viewerRequests int
+			deps := browserCommandDeps{
+				prepare: func(context.Context, string, string) (meshclient.BrowserLogin, error) {
+					t.Fatal("viewer pin silently fell back to the enrolled Hub")
+					return meshclient.BrowserLogin{}, nil
+				},
+				prepareViewer: func(_ context.Context, dir, dest, origin string) (meshclient.BrowserLogin, error) {
+					viewerRequests++
+					if dir != "selected vault" || dest != destination || origin != viewer {
+						t.Fatal("viewer command lost the selected vault, destination or pin")
+					}
+					return cliBrowserFixture(), nil
+				},
+				launch: func(context.Context, string) error {
+					t.Fatal("explicit print launched a browser")
+					return nil
+				},
+			}
+			cmd := browserCmdWith(destination, deps)
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs([]string{"selected vault", "--viewer-origin", viewer, "--print-url"})
+			if err := cmd.Execute(); err != nil || viewerRequests != 1 || strings.TrimSpace(out.String()) != cliBrowserFixture().URL {
+				t.Fatal("explicit viewer command did not return its one private URL")
+			}
+		})
+	}
+}
+
+func TestBrowserCommandsRefuseEmptyExplicitViewerPin(t *testing.T) {
+	cmd := browserCmdWith("vault", browserCommandDeps{})
+	cmd.SetArgs([]string{"selected vault", "--viewer-origin="})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--viewer-origin requires") {
+		t.Fatal("empty explicit pin did not fail before loading credentials")
+	}
+}
+
+func TestJoinBrowserWithExplicitViewerPin(t *testing.T) {
+	const viewer = "https://viewer.example"
+	for _, tc := range []struct {
+		name      string
+		flags     []string
+		rejected  bool
+		openFails bool
+	}{
+		{name: "noninteractive viewer", flags: []string{"--viewer-origin", "https://VIEWER.example/"}},
+		{name: "legacy open with viewer", flags: []string{"--open", "--viewer-origin", viewer}},
+		{name: "retry preserves viewer", flags: []string{"--viewer-origin", viewer}, openFails: true},
+		{name: "empty", flags: []string{"--viewer-origin="}, rejected: true},
+		{name: "viewer path", flags: []string{"--viewer-origin", viewer + "/app/"}, rejected: true},
+		{name: "explicit no open", flags: []string{"--no-open", "--viewer-origin", viewer}, rejected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			deps := joinBrowserDeps{
+				join: func(hub, invite, dir string) (meshclient.Summary, error) {
+					calls = append(calls, "join")
+					if hub != "https://hub.example" || invite != "synthetic-invite" || dir != "selected vault" {
+						t.Fatal("viewer pin changed native enrollment arguments")
+					}
+					return meshclient.Summary{Head: "fixture-head", Pulled: 1}, nil
+				},
+				reconcile: func(context.Context, string, string) error {
+					calls = append(calls, "index")
+					return nil
+				},
+				interactive: func() bool { return false },
+				browser: browserCommandDeps{
+					prepare: func(context.Context, string, string) (meshclient.BrowserLogin, error) {
+						t.Fatal("explicit Viewer fell back to the enrolled Hub")
+						return meshclient.BrowserLogin{}, nil
+					},
+					prepareViewer: func(_ context.Context, dir, dest, origin string) (meshclient.BrowserLogin, error) {
+						calls = append(calls, "prepare")
+						if dir != "selected vault" || dest != "vault" || origin != viewer {
+							t.Fatal("browser handoff lost the selected vault or Viewer")
+						}
+						return cliBrowserFixture(), nil
+					},
+					launch: func(context.Context, string) error {
+						calls = append(calls, "launch")
+						if tc.openFails {
+							return errors.New(cliBrowserFixture().URL)
+						}
+						return nil
+					},
+				},
+			}
+			out, err := capture(t, func() error {
+				cmd := joinCmdWithBrowser(deps)
+				cmd.SetArgs(append([]string{"https://hub.example", "synthetic-invite", "selected vault"}, tc.flags...))
+				return cmd.Execute()
+			})
+			if tc.rejected {
+				if err == nil || len(calls) != 0 {
+					t.Fatalf("invalid Viewer flags continued to enrollment: %v", calls)
+				}
+				return
+			}
+			if strings.Join(calls, ",") != "join,index,prepare,launch" || !strings.Contains(out, "joined and cloned") {
+				t.Fatalf("join did not finish before opening the Viewer: %v", calls)
+			}
+			abs, pathErr := filepath.Abs("selected vault")
+			if pathErr != nil {
+				t.Fatal(pathErr)
+			}
+			for _, hint := range []string{
+				"mesh sync " + shellpath.Quote(abs),
+				"mesh open " + shellpath.Quote(abs) + " --viewer-origin " + shellpath.Quote(viewer),
+				"mesh mcp --vault " + shellpath.Quote(abs) + " --watch",
+			} {
+				if !strings.Contains(out, hint) {
+					t.Fatalf("join follow-up command missing %q in %q", hint, out)
+				}
+			}
+			if tc.openFails {
+				if err == nil || !strings.Contains(err.Error(), "Retry mesh open") ||
+					!strings.Contains(err.Error(), "--viewer-origin "+shellpath.Quote(viewer)) ||
+					!strings.Contains(err.Error(), "Do not repeat mesh join") ||
+					strings.Contains(err.Error(), cliBrowserCode) || strings.Contains(out, cliBrowserCode) {
+					t.Fatal("retry lost the Viewer selection or disclosed the handoff code")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

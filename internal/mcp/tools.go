@@ -49,7 +49,7 @@ func ToolSpecs() []map[string]any {
 		},
 		{
 			"name":        "mesh_fetch",
-			"description": "Fetch a note by id; an optional unique heading anchor includes bounded safety-context excerpts and an incomplete-context warning. Use only when its search card is insufficient.",
+			"description": "Fetch a note by ID or heading anchor. Includes safety context and flags incomplete excerpts. Retry if the index is still loading. Fetch only when the search card is insufficient.",
 			"inputSchema": obj(map[string]any{
 				"type":       "object",
 				"required":   []string{"id"},
@@ -58,7 +58,7 @@ func ToolSpecs() []map[string]any {
 		},
 		{
 			"name":        "mesh_fetch_many",
-			"description": "Batch-fetch 1-16 note/anchor items; deduplicates notes and sections. Workers exit before return. Budget 256-32000 response tokens (default 8000); omitted lists input indices excluded by budget.",
+			"description": "Fetch 1-16 notes or anchors. Deduplicates requests. Budget 256-32000 tokens (default 8000). Omitted lists excluded input indices. If index_loading is true, retry unavailable entries.",
 			"inputSchema": obj(map[string]any{
 				"type": "object", "required": []string{"items"},
 				"properties": map[string]any{
@@ -932,6 +932,9 @@ func (s *Server) toolFetch(ctx context.Context, raw json.RawMessage) (any, *rpcE
 	if ctx.Err() != nil {
 		return nil, &rpcError{Code: codeInternalError, Message: "fetch canceled or timed out"}
 	}
+	// Snapshot readiness before reading metadata so a load that commits during
+	// this request cannot turn an earlier miss into a definitive answer.
+	indexLoading := a.ID != "" && s.initialIndexLoading()
 	// Path and indexed scope must describe the same SQL snapshot. Then require
 	// the current file's scope too: a note can become private before reindexing.
 	metadata, err := s.store.NoteMetadataFor(ctx, []string{"note:" + a.ID})
@@ -941,7 +944,7 @@ func (s *Server) toolFetch(ctx context.Context, raw json.RawMessage) (any, *rpcE
 	m, ok := metadata["note:"+a.ID]
 	sf := scopeFromCtx(ctx)
 	if err != nil || !ok || !filepath.IsLocal(m.Path) || (sf != nil && !vault.ScopeAllowsCSV(m.Scope, sf.AllowedRead)) {
-		return nil, &rpcError{Code: codeInvalidParams, Message: "unknown note id", Data: a.ID}
+		return nil, unavailableNoteFetch(a.ID, indexLoading)
 	}
 	// Share the batch reader's root/handle checks, without silently imposing its
 	// byte cap on the existing single-note contract. Never follow a replaced
@@ -951,7 +954,7 @@ func (s *Server) toolFetch(ctx context.Context, raw json.RawMessage) (any, *rpcE
 		return nil, &rpcError{Code: codeInternalError, Message: "fetch canceled or timed out"}
 	}
 	if err != nil || !fetchFileScopeAllowed(data, sf) {
-		return nil, &rpcError{Code: codeInvalidParams, Message: "unknown note id", Data: a.ID}
+		return nil, unavailableNoteFetch(a.ID, indexLoading)
 	}
 	body, rerr := s.formatFetchDocument(ctx, a.ID, m.Path, string(data), []string{a.Anchor})
 	if rerr != nil {
@@ -975,6 +978,14 @@ func fetchFileScopeAllowed(body []byte, sf *ScopeFilter) bool {
 	fmText, _, _ := vault.SplitFrontmatter(text)
 	fm, _, err := vault.ParseFrontmatter([]byte(fmText))
 	return err == nil && !vault.UnterminatedFrontmatter(text) && sf.allowsRead(fm.EffectiveScopes())
+}
+
+// All unavailable notes must look the same, including when startup is pending.
+func unavailableNoteFetch(id string, indexLoading bool) *rpcError {
+	if indexLoading {
+		return &rpcError{Code: codeInternalError, Message: "initial note index is still loading; retry the fetch", Data: map[string]bool{"retryable": true}}
+	}
+	return &rpcError{Code: codeInvalidParams, Message: "unknown note id", Data: id}
 }
 
 // Formatting is shared by single and batch fetch. Batch calls this once per

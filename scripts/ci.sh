@@ -119,12 +119,12 @@ step "license headers"  license_headers
 # to ignore the check. There the working tree is what matters, and the publish pipeline
 # scans the real filtered payload's full history separately before it pushes.
 if [ "$IN_MIRROR" = "1" ]; then
-  step "secret scan (full history)" scan gitleaks github.com/zricethezav/gitleaks/v8@latest detect --source . --no-banner --redact
+  step "secret scan (full history)" scan gitleaks github.com/zricethezav/gitleaks/v8@v8.30.1 detect --source . --no-banner --redact
 else
   step "secret scan (working tree; the publish pipeline scans the filtered history)" \
-    scan gitleaks github.com/zricethezav/gitleaks/v8@latest detect --source . --no-git --no-banner --redact
+    scan gitleaks github.com/zricethezav/gitleaks/v8@v8.30.1 detect --source . --no-git --no-banner --redact
 fi
-step "vulnerability scan" scan govulncheck golang.org/x/vuln/cmd/govulncheck@latest ./...
+step "vulnerability scan" scan govulncheck golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
 printf '\n'
 if [ ${#SKIPPED[@]} -ne 0 ]; then

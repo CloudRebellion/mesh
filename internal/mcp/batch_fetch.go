@@ -46,10 +46,11 @@ type batchFetchResult struct {
 }
 
 type batchFetchResponse struct {
-	Results []batchFetchResult `json:"results"`
-	Omitted []int              `json:"omitted"`
-	Tokens  int                `json:"tokens"`
-	Workers int                `json:"workers_used"`
+	Results      []batchFetchResult `json:"results"`
+	Omitted      []int              `json:"omitted"`
+	Tokens       int                `json:"tokens"`
+	Workers      int                `json:"workers_used"`
+	IndexLoading bool               `json:"index_loading,omitempty"`
 }
 
 func batchFetchGroups(items []batchFetchItem) []batchFetchGroup {
@@ -154,16 +155,17 @@ func (s *Server) toolFetchMany(ctx context.Context, raw json.RawMessage) (any, *
 	}
 	groups := batchFetchGroups(args.Items)
 	workers = min(workers, len(groups))
+	indexLoading := s.initialIndexLoading()
 	results, err := runBatchFetch(ctx, groups, workers, s.fetchBatchGroup)
 	if err != nil {
 		return nil, &rpcError{Code: codeInternalError, Message: "batch fetch canceled or timed out"}
 	}
 	// Most batches fit. Price the complete response first rather than repeatedly
 	// serializing/tokenizing every growing prefix (quadratic in batch size).
-	response := batchFetchResponse{Results: results, Omitted: []int{}, Workers: workers}
+	response := batchFetchResponse{Results: results, Omitted: []int{}, Workers: workers, IndexLoading: indexLoading}
 	out, fits := priceBatchFetch(&response, args.Budget)
 	if !fits {
-		response = batchFetchResponse{Results: []batchFetchResult{}, Omitted: make([]int, len(args.Items)), Workers: workers}
+		response = batchFetchResponse{Results: []batchFetchResult{}, Omitted: make([]int, len(args.Items)), Workers: workers, IndexLoading: indexLoading}
 		for i := range args.Items {
 			response.Omitted[i] = i
 		}
@@ -176,7 +178,7 @@ func (s *Server) toolFetchMany(ctx context.Context, raw json.RawMessage) (any, *
 			if ctx.Err() != nil {
 				return nil, &rpcError{Code: codeInternalError, Message: "batch fetch canceled or timed out"}
 			}
-			candidate := batchFetchResponse{Results: append(append([]batchFetchResult{}, response.Results...), result), Omitted: []int{}, Workers: workers}
+			candidate := batchFetchResponse{Results: append(append([]batchFetchResult{}, response.Results...), result), Omitted: []int{}, Workers: workers, IndexLoading: indexLoading}
 			for _, i := range response.Omitted {
 				found := false
 				for _, j := range result.Indices {

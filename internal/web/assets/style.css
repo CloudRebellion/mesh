@@ -456,6 +456,7 @@ body.update-available .panel-inner { padding-top: 72px; }
 }
 .rail-nav .nav:hover { color: var(--fg); background: var(--bg-2); }
 .rail-nav .nav.active { color: var(--fg); background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--border); }
+.rail-nav .team-access-link { display: block; text-decoration: none; }
 .rail-bottom { margin-top: auto; }
 .rail-foot {
   margin-top: 0;
@@ -589,6 +590,7 @@ body.panel-active .empty { display: none; } /* never over a feature panel */
   .update-banner { justify-content: flex-start; }
   .rail-brand .name, .rail-nav .nav { font-size: 0; }
   .rail-nav .nav { text-align: center; padding: 11px 0; }
+  .rail-nav .team-access-link { font-size: 11px; }
   .rail-foot { display: none; }
   .panel-inner { padding: 40px 20px 64px; }
 }

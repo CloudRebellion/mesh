@@ -18,18 +18,24 @@ import (
 )
 
 type browserCommandDeps struct {
-	prepare func(context.Context, string, string) (meshclient.BrowserLogin, error)
-	launch  func(context.Context, string) error
+	prepare       func(context.Context, string, string) (meshclient.BrowserLogin, error)
+	prepareViewer func(context.Context, string, string, string) (meshclient.BrowserLogin, error)
+	launch        func(context.Context, string) error
 }
 
 func defaultBrowserDeps() browserCommandDeps {
-	return browserCommandDeps{meshclient.PrepareBrowserLogin, launchNativeBrowser}
+	return browserCommandDeps{
+		prepare:       meshclient.PrepareBrowserLogin,
+		prepareViewer: meshclient.PrepareBrowserLoginAtViewer,
+		launch:        launchNativeBrowser,
+	}
 }
 func browserCmd(destination string) *cobra.Command {
 	return browserCmdWith(destination, defaultBrowserDeps())
 }
 func browserCmdWith(destination string, deps browserCommandDeps) *cobra.Command {
 	var printURL bool
+	var viewerOrigin string
 	name := "open"
 	short := "Open your joined vault in the browser"
 	if destination == "team" {
@@ -37,13 +43,47 @@ func browserCmdWith(destination string, deps browserCommandDeps) *cobra.Command 
 		short = "Open your joined vault's team settings in the browser"
 	}
 	cmd := &cobra.Command{Use: name + " [vault]", Short: short, Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		return finishBrowserOpen(cmd, vaultArg(args), destination, printURL, deps)
+		viewer, err := selectedBrowserViewerOrigin(cmd, viewerOrigin)
+		if err != nil {
+			return err
+		}
+		return finishBrowserOpen(cmd, vaultArg(args), destination, viewer, printURL, deps)
 	}}
 	cmd.Flags().BoolVar(&printURL, "print-url", false, "print one private two-minute sign-in URL instead of launching a browser; keep it private")
+	cmd.Flags().StringVar(&viewerOrigin, "viewer-origin", "", "confirm sign-in at this exact HTTPS viewer origin instead of the enrolled Hub origin")
 	return cmd
 }
-func finishBrowserOpen(cmd *cobra.Command, vaultDir, destination string, printURL bool, deps browserCommandDeps) error {
-	login, err := deps.prepare(cmd.Context(), vaultDir, destination)
+func selectedBrowserViewerOrigin(cmd *cobra.Command, raw string) (string, error) {
+	if !cmd.Flags().Changed("viewer-origin") {
+		return "", nil
+	}
+	origin, err := meshclient.NormalizeBrowserViewerOrigin(raw)
+	if err != nil {
+		return "", errors.New("--viewer-origin requires an HTTPS origin without a path, query or credentials")
+	}
+	return origin, nil
+}
+
+func browserOpenRetryCommand(destination, vaultDir, viewerOrigin string) string {
+	name := "open"
+	if destination == "team" {
+		name = "team"
+	}
+	command := "mesh " + name + " " + shellpath.Quote(vaultDir)
+	if viewerOrigin != "" {
+		command += " --viewer-origin " + shellpath.Quote(viewerOrigin)
+	}
+	return command
+}
+
+func finishBrowserOpen(cmd *cobra.Command, vaultDir, destination, viewerOrigin string, printURL bool, deps browserCommandDeps) error {
+	var login meshclient.BrowserLogin
+	var err error
+	if viewerOrigin == "" {
+		login, err = deps.prepare(cmd.Context(), vaultDir, destination)
+	} else {
+		login, err = deps.prepareViewer(cmd.Context(), vaultDir, destination, viewerOrigin)
+	}
 	if err != nil {
 		return err
 	}
@@ -54,7 +94,8 @@ func finishBrowserOpen(cmd *cobra.Command, vaultDir, destination string, printUR
 		return nil
 	}
 	if err = deps.launch(cmd.Context(), login.URL); err != nil {
-		return errors.New("browser could not be opened; retry mesh " + map[string]string{"vault": "open", "team": "team"}[destination] + " " + shellpath.Quote(vaultDir) + " --print-url and privately open that short-lived URL")
+		command := browserOpenRetryCommand(destination, vaultDir, viewerOrigin)
+		return errors.New("browser could not be opened; retry " + command + " --print-url and privately open that short-lived URL")
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Opened %s sign-in in your browser for user %q (%s, client %d); confirm there within two minutes.\n", destination, login.User, login.Role, login.ClientID)
 	return nil
@@ -105,7 +146,12 @@ func defaultJoinBrowserDeps() joinBrowserDeps {
 }
 func joinCmdWithBrowser(deps joinBrowserDeps) *cobra.Command {
 	var open, noOpen bool
-	cmd := &cobra.Command{Use: "join <hub-url> <invite-token> [vault]", Short: "Join a team vault and open it in your browser", Long: "Redeem a one-time invite, securely store this device's credential, and clone the vault. Interactive joins open a short-lived browser sign-in. Use --no-open for scripts or --open explicitly in a noninteractive environment.", Args: cobra.RangeArgs(2, 3), RunE: func(cmd *cobra.Command, args []string) error {
+	var viewerOrigin string
+	cmd := &cobra.Command{Use: "join <hub-url> <invite-token> [vault]", Short: "Join a team vault and open it in your browser", Long: "Redeem a one-time invite, securely store this device's credential, and clone the vault. Interactive joins open a short-lived browser sign-in. Use --no-open for scripts, --open to open from a noninteractive environment, or --viewer-origin to open an explicitly selected Viewer.", Args: cobra.RangeArgs(2, 3), RunE: func(cmd *cobra.Command, args []string) error {
+		viewer, err := selectedBrowserViewerOrigin(cmd, viewerOrigin)
+		if err != nil {
+			return err
+		}
 		dir := "."
 		if len(args) == 3 {
 			dir = args[2]
@@ -114,21 +160,24 @@ func joinCmdWithBrowser(deps joinBrowserDeps) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if err = finishJoin(cmd.Context(), dir, sum, deps.reconcile); err != nil {
+		if err = finishJoin(cmd.Context(), dir, viewer, sum, deps.reconcile); err != nil {
 			return err
 		}
-		if noOpen || (!open && !deps.interactive()) {
+		if noOpen || (!open && viewer == "" && !deps.interactive()) {
 			return nil
 		}
-		if err = finishBrowserOpen(cmd, dir, "vault", false, deps.browser); err != nil {
+		if err = finishBrowserOpen(cmd, dir, "vault", viewer, false, deps.browser); err != nil {
 			// The invite has already been redeemed. Preserve the durable join receipt,
 			// sanitize any dependency error, and retry only the existing-device handoff.
-			return fmt.Errorf("join and sync are complete; browser sign-in failed. Retry mesh open %s after updating the client/hub or resolving browser access. Do not repeat mesh join", shellpath.Quote(dir))
+			command := browserOpenRetryCommand("vault", dir, viewer)
+			return fmt.Errorf("join and sync are complete; browser sign-in failed. Retry %s after updating the client/hub or resolving browser access. Do not repeat mesh join", command)
 		}
 		return nil
 	}}
 	cmd.Flags().BoolVar(&open, "open", false, "open the joined vault in a browser even when not interactive")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "join without creating a browser sign-in handoff")
+	cmd.Flags().StringVar(&viewerOrigin, "viewer-origin", "", "open the joined vault at this exact HTTPS Viewer origin")
 	cmd.MarkFlagsMutuallyExclusive("open", "no-open")
+	cmd.MarkFlagsMutuallyExclusive("viewer-origin", "no-open")
 	return cmd
 }

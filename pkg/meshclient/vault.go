@@ -42,6 +42,9 @@ type syncState struct {
 	HeadSHA string            `json:"head_sha"`
 	Hashes  map[string]string `json:"hashes"`             // vault-relative path -> content sha
 	TombSeq int64             `json:"tomb_seq,omitempty"` // last delete high-water mark seen from the hub
+	// AccessRevision and AccessAfter track the applied pull view independently of HeadSHA.
+	AccessRevision string  `json:"access_revision,omitempty"`
+	AccessAfter    *string `json:"access_after,omitempty"`
 	// VaultID and HubURL record WHICH hub this base describes. Everything else in this
 	// file is meaningless without them: HeadSHA is a commit in one hub's history, Hashes
 	// is "what that hub already has", and TombSeq is a position in that hub's delete
@@ -117,17 +120,18 @@ func readState(vaultDir string) syncState {
 
 // Summary reports what a sync round did, for the CLI.
 type Summary struct {
-	Pushed           int
-	Pulled           int
-	Conflicts        int
-	Head             string
-	ConflictSiblings []string      // merge conflicts: our pushed version parked here
-	Protected        []string      // external-editor race: incoming hub version parked here
-	Dropped          []string      // full-reconcile: locals removed because deleted upstream
-	Rejected         []string      // hub refused these (viewer/ACL/scope/oversize/unsupported path); kept dirty to retry
-	Blocked          []BlockedNote // invalid local content; not uploaded, stays dirty until corrected
-	Remaining        int           // dirty notes deferred to the next round because the batch was bounded
-	Deferred         []string      // exact vault-relative paths counted by Remaining; none reached the hub this round
+	Pushed               int
+	Pulled               int
+	Conflicts            int
+	Head                 string
+	ConflictSiblings     []string      // merge conflicts: our pushed version parked here
+	Protected            []string      // external-editor race: incoming hub version parked here
+	Dropped              []string      // full-reconcile: locals removed because deleted upstream
+	Rejected             []string      // hub refused these (viewer/ACL/scope/oversize/unsupported path); kept dirty to retry
+	Blocked              []BlockedNote // invalid local content; not uploaded, stays dirty until corrected
+	Remaining            int           // dirty notes deferred to the next round because the batch was bounded
+	Deferred             []string      // exact vault-relative paths counted by Remaining; none reached the hub this round
+	AccessRefreshPending bool          // newly visible notes remain to be pulled in later rounds
 }
 
 func contentHash(b []byte) string {
@@ -1428,6 +1432,8 @@ func syncVaultRoundContext(ctx context.Context, vaultDir string, allowPullFirst 
 	client.UseZstdSyncRequests(state.RequestZstd)
 	resp, err := client.Sync(syncproto.SyncRequest{
 		BaseSHA: state.HeadSHA, Outbox: outbox, TombstoneSeq: state.TombSeq, ReuseEvents: reuseEvents,
+		AccessRevision: &state.AccessRevision,
+		AccessAfter:    state.AccessAfter,
 	})
 	if err != nil {
 		return Summary{}, err
@@ -1588,17 +1594,20 @@ func syncVaultRoundContext(ctx context.Context, vaultDir string, allowPullFirst 
 		vaultID = creds.VaultID
 	}
 	if err := writeState(vaultDir, syncState{
-		HeadSHA:     resp.HeadSHA,
-		Hashes:      current,
-		TombSeq:     resp.TombstoneSeq,
-		VaultID:     vaultID,
-		HubURL:      hubURL,
-		RequestZstd: resp.RequestZstd,
+		HeadSHA:        resp.HeadSHA,
+		AccessRevision: resp.AccessRevision,
+		AccessAfter:    resp.AccessAfter,
+		Hashes:         current,
+		TombSeq:        resp.TombstoneSeq,
+		VaultID:        vaultID,
+		HubURL:         hubURL,
+		RequestZstd:    resp.RequestZstd,
 	}); err != nil {
 		return Summary{}, err
 	}
 	sum := Summary{Pushed: len(outbox) - len(resp.Rejected), Pulled: len(resp.Deltas), Conflicts: len(resp.Conflicts), Head: resp.HeadSHA, Dropped: dropped, Rejected: resp.Rejected}
 	sum.Blocked = blocked
+	sum.AccessRefreshPending = resp.AccessAfter != nil
 	// Tell the caller work remains, rather than letting a bounded batch look complete.
 	sum.Remaining = len(deferred)
 	sum.Deferred = append([]string(nil), deferred...)
@@ -1668,17 +1677,18 @@ func combineSummaries(first, second Summary) Summary {
 		head = first.Head
 	}
 	return Summary{
-		Pushed:           first.Pushed + second.Pushed,
-		Pulled:           first.Pulled + second.Pulled,
-		Conflicts:        first.Conflicts + second.Conflicts,
-		Head:             head,
-		ConflictSiblings: append(first.ConflictSiblings, second.ConflictSiblings...),
-		Protected:        append(first.Protected, second.Protected...),
-		Dropped:          append(first.Dropped, second.Dropped...),
-		Rejected:         append(first.Rejected, second.Rejected...),
-		Blocked:          append([]BlockedNote(nil), second.Blocked...), // second round rechecks all surviving dirty notes
-		Remaining:        second.Remaining,
-		Deferred:         append([]string(nil), second.Deferred...),
+		Pushed:               first.Pushed + second.Pushed,
+		Pulled:               first.Pulled + second.Pulled,
+		Conflicts:            first.Conflicts + second.Conflicts,
+		Head:                 head,
+		ConflictSiblings:     append(first.ConflictSiblings, second.ConflictSiblings...),
+		Protected:            append(first.Protected, second.Protected...),
+		Dropped:              append(first.Dropped, second.Dropped...),
+		Rejected:             append(first.Rejected, second.Rejected...),
+		Blocked:              append([]BlockedNote(nil), second.Blocked...), // second round rechecks all surviving dirty notes
+		Remaining:            second.Remaining,
+		Deferred:             append([]string(nil), second.Deferred...),
+		AccessRefreshPending: second.AccessRefreshPending,
 	}
 }
 

@@ -12,6 +12,29 @@ import (
 	"testing"
 )
 
+func TestTeamAccessNavigationOnHostedViewer(t *testing.T) {
+	s, _, _ := connectionServer(t)
+	h := s.Handler()
+	const link = `class="nav" data-view="team" type="button">Team access</button>`
+	root := connectionCall(t, h, "GET", "/", nil, nil, "", "")
+	if root.Code != http.StatusOK || strings.Contains(root.Body.String(), link) || strings.Contains(root.Body.String(), "__MESH_TEAM_ACCESS__") {
+		t.Fatal("a viewer without a hub sign-in bridge must omit the Team access link")
+	}
+	s.SetMemberAuth(func(string) (int64, string, bool) { return 0, "", false }, nil, nil,
+		func(int64) (string, int64, bool) { return "", 0, false })
+	if err := s.SetBrowserSignIn(BrowserSignIn{
+		LoginURL: connectionOrigin + "/auth/oidc/login",
+		Resolve:  func(*http.Request) (int64, string, bool) { return 0, "", false },
+		Clear:    func(http.ResponseWriter) {},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root = connectionCall(t, h, "GET", "/", nil, nil, "", "")
+	if root.Code != http.StatusOK || !strings.Contains(root.Body.String(), link) {
+		t.Fatal("the hosted viewer must expose Team access in its navigation")
+	}
+}
+
 func TestBrowserSignInConsentBoundary(t *testing.T) {
 	s, _, _ := connectionServer(t)
 	alive := true

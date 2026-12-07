@@ -347,3 +347,55 @@ func TestBrowserLoginRoleAllowlistKeepsCuratorSeparate(t *testing.T) {
 		t.Fatal("unknown elevated role accepted")
 	}
 }
+
+func TestBrowserLoginAtViewerPinsReturnAndDoesNotRetry(t *testing.T) {
+	const viewer = "https://mesh-viewer.example"
+	for _, test := range []struct {
+		name     string
+		returned string
+		oldHub   bool
+	}{
+		{name: "pinned viewer", returned: viewer},
+		{name: "wrong viewer", returned: "https://elsewhere.example"},
+		{name: "unsupported by old hub", oldHub: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var hits atomic.Int32
+			issuer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/browser-login" || r.Header.Get("Authorization") != "Bearer "+browserFixtureToken || r.Header.Get("Cookie") != "" {
+					t.Error("invalid enrolled issuer request")
+				}
+				var req map[string]string
+				if json.NewDecoder(r.Body).Decode(&req) != nil || len(req) != 2 || req["destination"] != "vault" || req["viewer_origin"] != viewer {
+					t.Error("viewer pin missing on request")
+				}
+				if test.oldHub {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(fixtureBrowserLogin(test.returned)); err != nil {
+					t.Error("could not encode fixture")
+				}
+			}))
+			defer issuer.Close()
+			client := New(issuer.URL, browserFixtureToken)
+			client.HTTP = issuer.Client()
+			login, err := client.BrowserLoginAtViewer(t.Context(), "vault", viewer)
+			if test.returned == viewer {
+				if err != nil || !strings.HasPrefix(login.URL, viewer+"/team#signin=") {
+					t.Fatal("pinned viewer receipt refused")
+				}
+			} else {
+				assertNoBrowserSecret(t, err)
+				if login.URL != "" {
+					t.Fatal("refused response returned a capability")
+				}
+			}
+			if hits.Load() != 1 {
+				t.Fatal("viewer request was retried or sent elsewhere")
+			}
+		})
+	}
+}

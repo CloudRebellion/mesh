@@ -539,12 +539,18 @@ func writeMigrationAtomic(root *os.Root, path string, data []byte) error {
 	}
 	// Exclusive temp claims and rooted rename keep replacement inside this vault.
 	name := filepath.Join(dir, ".mesh-migration-"+contentHash(data)[:16]+"-"+fmt.Sprint(Now().UnixNano()))
-	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer root.Remove(name)
 	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	// Keep the temp private while writing, then restore the destination mode
+	// explicitly so the process umask cannot silently narrow it.
+	if err := f.Chmod(mode); err != nil {
 		f.Close()
 		return err
 	}

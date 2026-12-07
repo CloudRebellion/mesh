@@ -390,6 +390,19 @@ func (s *Server) awaitReady(ctx context.Context) *rpcError {
 	}
 }
 
+// initialIndexLoading reports whether the first load has yet to settle.
+func (s *Server) initialIndexLoading() bool {
+	if s.ready == nil {
+		return false
+	}
+	select {
+	case <-s.ready:
+		return false
+	default:
+		return true
+	}
+}
+
 // Reconcile re-reads the vault and rebuilds the in-memory index (authoritative).
 // The hub calls this after a sync lands so hosted MCP serves fresh results.
 func (s *Server) Reconcile() error {

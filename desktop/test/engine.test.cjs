@@ -1,17 +1,18 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {spawn}=require('node:child_process'),{EventEmitter}=require('node:events'),{PassThrough}=require('node:stream');
+const fs=require('node:fs/promises'),os=require('node:os');
 const {Engine}=require('../src/engine.cjs');
 test('actual subprocess protocol handles fragmented replies, offline status, whitelisted calls and drained close',async()=>{
-  const fixture=path.join(__dirname,'fixtures/core.cjs');let args;
-  const engine=new Engine({binary:process.execPath,vault:'/private/tmp',spawnProcess:(binary,argv,options)=>{args=argv;return spawn(binary,[fixture,...argv],options);}});
+  const fixture=path.join(__dirname,'fixtures/core.cjs'),vault=await fs.mkdtemp(path.join(os.tmpdir(),'mesh-engine-protocol-'));let args;
+  const engine=new Engine({binary:process.execPath,vault,spawnProcess:(binary,argv,options)=>{args=argv;return spawn(binary,[fixture,...argv],options);}});
   engine.start();try{
     assert.equal((await engine.request('status')).sync.state,'offline');
     assert.equal((await engine.request('tool',{name:'mesh_fetch',arguments:{id:'fixture'}})).content.length,1);
     assert.deepEqual(await engine.request('tool',{name:'mesh_search',arguments:{query:'fixture'}}),{cards:[]});
     await assert.rejects(engine.request('tool',{name:'mesh_invite',arguments:{}}));
-    assert.deepEqual(args,['--stdio','--vault','/private/tmp']);
-  }finally{await engine.close();}assert.equal(engine.child,null);
+    assert.deepEqual(args,['--stdio','--vault',vault]);
+  }finally{await engine.close();await fs.rm(vault,{recursive:true,force:true});}assert.equal(engine.child,null);
 });
 function fake(){const child=new EventEmitter();child.stdout=new PassThrough();child.stdin=new PassThrough();child.kill=()=>{child.emit('exit',1);};return child;}
 test('oversized/unsolicited/double-outcome engine responses fail closed and reject pending operations',async()=>{

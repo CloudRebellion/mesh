@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 
@@ -76,21 +77,37 @@ func RegisterMCP(client, projectDir, vaultAbs, binPath string) (bool, string, er
 
 func registerJSONServer(p, key, vaultAbs, binPath string) (bool, string, error) {
 	cfg := map[string]any{}
-	if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
+	data, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		return false, p, err
+	}
+	if len(data) > 0 {
 		if err := json.Unmarshal(data, &cfg); err != nil {
 			return false, p, fmt.Errorf("existing %s is not valid JSON: %w", p, err)
+		}
+		if cfg == nil {
+			return false, p, fmt.Errorf("existing %s must contain a JSON object", p)
 		}
 	}
 	servers, _ := cfg[key].(map[string]any)
 	if servers == nil {
+		if _, exists := cfg[key]; key == "servers" && exists {
+			return false, p, fmt.Errorf("existing VS Code config %s needs a servers object", p)
+		}
 		servers = map[string]any{}
 	}
-	if _, exists := servers["mesh"]; exists {
-		return false, p, nil
-	}
 	entry := map[string]any{"command": binPath, "args": []any{"mcp", "--vault", vaultAbs, "--watch"}}
-	if key == "servers" { // VS Code requires an explicit transport type
+	if key == "servers" {
 		entry["type"] = "stdio"
+	}
+	if prior, exists := servers["mesh"]; exists {
+		if key == "servers" {
+			saved, _ := prior.(map[string]any)
+			if saved["type"] != "stdio" || saved["command"] != binPath || !reflect.DeepEqual(saved["args"], entry["args"]) {
+				return false, p, fmt.Errorf("the existing Mesh entry in %s does not match the selected executable, vault, and transport. Review that entry before retrying", p)
+			}
+		}
+		return false, p, nil
 	}
 	servers["mesh"] = entry
 	cfg[key] = servers

@@ -75,8 +75,8 @@ func validBrowserIdentity(s string) bool {
 // ValidateBrowserLogin refuses foreign origins, alternate routes, encoded
 // fragments, malformed identities and expired/overlong capabilities before a
 // browser or manual handoff can receive them.
-func ValidateBrowserLogin(savedHub string, login BrowserLogin, now time.Time) error {
-	origin, err := browserOrigin(savedHub)
+func ValidateBrowserLogin(expectedOrigin string, login BrowserLogin, now time.Time) error {
+	origin, err := browserOrigin(expectedOrigin)
 	if err != nil {
 		return err
 	}
@@ -107,6 +107,30 @@ func ValidateBrowserLogin(savedHub string, login BrowserLogin, now time.Time) er
 // BrowserLogin creates one handoff with the existing device bearer only. The
 // isolated client refuses all redirects, cookies, response echoes and retries.
 func (c *Client) BrowserLogin(ctx context.Context, destination string) (BrowserLogin, error) {
+	return c.browserLogin(ctx, destination, "")
+}
+
+// NormalizeBrowserViewerOrigin validates an explicit Viewer selection without
+// loading credentials or making a request.
+func NormalizeBrowserViewerOrigin(raw string) (string, error) {
+	origin, err := browserOrigin(raw)
+	if err != nil {
+		return "", errors.New("viewer origin must be HTTPS without a path, query or credentials")
+	}
+	return origin, nil
+}
+
+// BrowserLoginAtViewer pins the confirmation URL to an explicitly selected
+// viewer. The device bearer still goes only to the enrolled Hub.
+func (c *Client) BrowserLoginAtViewer(ctx context.Context, destination, viewerOrigin string) (BrowserLogin, error) {
+	viewer, err := NormalizeBrowserViewerOrigin(viewerOrigin)
+	if err != nil {
+		return BrowserLogin{}, err
+	}
+	return c.browserLogin(ctx, destination, viewer)
+}
+
+func (c *Client) browserLogin(ctx context.Context, destination, viewerOrigin string) (BrowserLogin, error) {
 	var login BrowserLogin
 	if destination != "vault" && destination != "team" {
 		return login, errors.New("browser destination must be vault or team")
@@ -124,8 +148,9 @@ func (c *Client) BrowserLogin(ctx context.Context, destination string) (BrowserL
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	body, _ := json.Marshal(struct {
-		Destination string `json:"destination"`
-	}{destination})
+		Destination  string `json:"destination"`
+		ViewerOrigin string `json:"viewer_origin,omitempty"`
+	}{Destination: destination, ViewerOrigin: viewerOrigin})
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/v1/browser-login", bytes.NewReader(body))
 	if err != nil {
 		return login, errBrowserLogin
@@ -149,6 +174,9 @@ func (c *Client) BrowserLogin(ctx context.Context, destination string) (BrowserL
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		if viewerOrigin != "" {
+			return login, fmt.Errorf("viewer sign-in refused by hub (HTTP %d); check the pinned viewer origin and hub version", response.StatusCode)
+		}
 		return login, fmt.Errorf("browser sign-in refused by hub (HTTP %d); retry mesh open after resolving access or updating the hub", response.StatusCode)
 	}
 	media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
@@ -166,7 +194,11 @@ func (c *Client) BrowserLogin(ctx context.Context, destination string) (BrowserL
 	if err != nil {
 		return BrowserLogin{}, errBrowserLogin
 	}
-	if err = ValidateBrowserLogin(c.HubURL, login, time.Now()); err != nil {
+	expectedOrigin := origin
+	if viewerOrigin != "" {
+		expectedOrigin = viewerOrigin
+	}
+	if err = ValidateBrowserLogin(expectedOrigin, login, time.Now()); err != nil {
 		return BrowserLogin{}, err
 	}
 	return login, nil
@@ -224,7 +256,21 @@ func PrepareBrowserLogin(ctx context.Context, vaultDir, destination string) (Bro
 	return prepareBrowserLogin(ctx, vaultDir, destination, New)
 }
 
+// PrepareBrowserLoginAtViewer uses the enrolled Hub and the separately pinned
+// viewer origin without changing the saved vault identity or credentials.
+func PrepareBrowserLoginAtViewer(ctx context.Context, vaultDir, destination, viewerOrigin string) (BrowserLogin, error) {
+	return prepareBrowserLoginUsing(vaultDir, func(hub, token string) (BrowserLogin, error) {
+		return New(hub, token).BrowserLoginAtViewer(ctx, destination, viewerOrigin)
+	})
+}
+
 func prepareBrowserLogin(ctx context.Context, vaultDir, destination string, newClient func(string, string) *Client) (BrowserLogin, error) {
+	return prepareBrowserLoginUsing(vaultDir, func(hub, token string) (BrowserLogin, error) {
+		return newClient(hub, token).BrowserLogin(ctx, destination)
+	})
+}
+
+func prepareBrowserLoginUsing(vaultDir string, login func(hub, token string) (BrowserLogin, error)) (BrowserLogin, error) {
 	var empty BrowserLogin
 	root, err := os.OpenRoot(vaultDir)
 	if err != nil {
@@ -316,7 +362,7 @@ func prepareBrowserLogin(ctx context.Context, vaultDir, destination string, newC
 	if !validBrowserBearer(creds.Token) {
 		return empty, errBrowserLogin
 	}
-	return newClient(creds.HubURL, creds.Token).BrowserLogin(ctx, destination)
+	return login(creds.HubURL, creds.Token)
 }
 
 func readBrowserPrivate(root *os.Root, name string, limit int64) ([]byte, error) {

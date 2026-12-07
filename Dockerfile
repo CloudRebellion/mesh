@@ -27,9 +27,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /mesh ./cmd/mesh
 
 # ---------- runtime stage ----------
-FROM alpine:3.21
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+# Re-evaluate runtime security packages for each source revision.
+ARG MESH_GIT_SHA="dev"
 # git: `mesh` reads git metadata when a vault is a repo. wget: healthchecks for `mesh ui`.
-RUN apk add --no-cache ca-certificates git wget && \
+RUN test -n "$MESH_GIT_SHA" && apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates git wget && \
     adduser -D -u 1000 mesh && \
     mkdir -p /vault && chown -R mesh:mesh /vault
 

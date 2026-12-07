@@ -2566,8 +2566,11 @@ func joinCmd() *cobra.Command { return joinCmdWithBrowser(defaultJoinBrowserDeps
 
 type joinIndexReconcile func(context.Context, string, string) error
 
-func finishJoin(ctx context.Context, vaultDir string, sum meshclient.Summary, reconcile joinIndexReconcile) error {
-	abs, _ := filepath.Abs(vaultDir)
+func finishJoin(ctx context.Context, vaultDir, viewerOrigin string, sum meshclient.Summary, reconcile joinIndexReconcile) error {
+	abs, err := filepath.Abs(vaultDir)
+	if err != nil {
+		abs = vaultDir
+	}
 	fmt.Printf("joined and cloned %s\n", abs)
 	// JoinVault already redeemed the one-time invite and completed its sync round.
 	// Print that durable receipt before asking about index liveness so a stale owner
@@ -2580,9 +2583,9 @@ func finishJoin(ctx context.Context, vaultDir string, sum meshclient.Summary, re
 		return err
 	}
 	fmt.Println("next:")
-	fmt.Println("  mesh sync " + shellpath.Quote(vaultDir) + "                       # push your edits, pull teammates'")
-	fmt.Printf("  mesh open %s                       # browse your joined vault\n", shellpath.Quote(vaultDir))
-	fmt.Printf("  mesh mcp --vault %s --watch       # point your agent at the vault\n", shellpath.Quote(vaultDir))
+	fmt.Printf("  mesh sync %s  # push your edits and pull teammates' changes\n", shellpath.Quote(abs))
+	fmt.Printf("  %s  # browse your joined vault\n", browserOpenRetryCommand("vault", abs, viewerOrigin))
+	fmt.Printf("  mesh mcp --vault %s --watch  # point your agent at the vault\n", shellpath.Quote(abs))
 	return nil
 }
 

@@ -1,14 +1,17 @@
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { isAbsolute } from 'node:path';
 import { sha256 } from './archive.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
 if (args.some(arg => arg !== '--allow-dirty')) throw new Error('Unexpected CI argument');
+const junit = process.env.MESH_IDE_JUNIT_FILE;
+if (junit && !isAbsolute(junit)) throw new Error('IDE JUnit report requires an absolute output path');
 const run = args => execFileSync(process.execPath, args, { cwd: root, stdio: 'inherit' });
 run(['audit', '--audit-level=high']);
 run(['scripts/build.mjs']);
-run(['test', './test']);
+run(['test', ...(junit ? ['--reporter=junit', '--reporter-outfile=' + junit] : []), './test']);
 run(['scripts/package.mjs', ...args]);
 const first = JSON.parse(await readFile(new URL('../release/manifest.json', import.meta.url), 'utf8'));
 const hash = sha256(await readFile(new URL('../release/' + first.file, import.meta.url)));

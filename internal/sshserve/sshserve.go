@@ -13,12 +13,12 @@ import (
 	"fmt"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/ssh"
-	"github.com/charmbracelet/wish"
-	"github.com/charmbracelet/wish/activeterm"
-	bm "github.com/charmbracelet/wish/bubbletea"
-	"github.com/charmbracelet/wish/logging"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/ssh"
+	"charm.land/wish/v2"
+	"charm.land/wish/v2/activeterm"
+	bm "charm.land/wish/v2/bubbletea"
+	"charm.land/wish/v2/logging"
 
 	"github.com/bright-interaction/mesh/internal/netaddr"
 	"github.com/bright-interaction/mesh/internal/tui"
@@ -66,7 +66,7 @@ func Serve(ctx context.Context, vaultRoot string, opts Options) error {
 	defer cleanup()
 
 	handler := func(s ssh.Session) (tea.Model, []tea.ProgramOption) {
-		return tui.NewApp(be), []tea.ProgramOption{tea.WithAltScreen()}
+		return tui.NewApp(be), nil
 	}
 
 	sopts := []ssh.Option{

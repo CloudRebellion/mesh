@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/bright-interaction/mesh/internal/retrieve"
 	"github.com/bright-interaction/mesh/internal/updatecheck"
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 // ---- LocalBackend over a real indexed vault ----
@@ -92,7 +92,7 @@ func (s stubBackend) Note(id string) (NoteDetail, error) {
 	return NoteDetail{ID: id, Title: "T-" + id, Path: id + ".md", Body: "# " + id + "\nbody line", Neighbors: []NeighborRef{{ID: "x", Title: "X", Rel: "references", Dir: "out"}}}, nil
 }
 
-func runes(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
+func runes(s string) tea.KeyPressMsg { return tea.KeyPressMsg{Code: []rune(s)[0], Text: s} }
 
 func TestAppNavigationHeadless(t *testing.T) {
 	be := stubBackend{notes: []NoteRef{{ID: "a", Title: "Alpha", Degree: 5}, {ID: "b", Title: "Beta", Degree: 3}, {ID: "c", Title: "Gamma", Degree: 1}}}
@@ -105,18 +105,18 @@ func TestAppNavigationHeadless(t *testing.T) {
 	app := func() *App { return a.(*App) }
 
 	send(tea.WindowSizeMsg{Width: 120, Height: 40})
-	if app().View() == "" {
+	if app().View().Content == "" {
 		t.Fatal("view empty after sizing")
 	}
 	if app().curID != "a" {
 		t.Fatalf("preview should auto-load the first note, got %q", app().curID)
 	}
 
-	send(tea.KeyMsg{Type: tea.KeyTab})
+	send(tea.KeyPressMsg{Code: tea.KeyTab})
 	if app().focus != focusResults {
 		t.Fatalf("tab should focus results, got %d", app().focus)
 	}
-	send(tea.KeyMsg{Type: tea.KeyShiftTab})
+	send(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	if app().focus != focusNotes {
 		t.Fatal("shift+tab should return to notes")
 	}
@@ -130,8 +130,10 @@ func TestAppNavigationHeadless(t *testing.T) {
 	if !app().editing || app().focus != focusResults {
 		t.Fatal("/ should focus results and enter editing")
 	}
-	send(runes("beta"))
-	send(tea.KeyMsg{Type: tea.KeyEnter})
+	for _, r := range "beta" {
+		send(runes(string(r)))
+	}
+	send(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if app().editing {
 		t.Fatal("enter should exit editing")
 	}
@@ -145,13 +147,13 @@ func TestAppNavigationHeadless(t *testing.T) {
 	if !strings.Contains(app().search.Value(), "q") {
 		t.Fatalf("q while editing must type into search, not quit (value=%q)", app().search.Value())
 	}
-	send(tea.KeyMsg{Type: tea.KeyEsc})
+	send(tea.KeyPressMsg{Code: tea.KeyEscape})
 
 	send(runes("?"))
-	if !app().help || app().View() == "" {
+	if !app().help || app().View().Content == "" {
 		t.Fatal("? should open a non-empty help view")
 	}
-	send(tea.KeyMsg{Type: tea.KeyEsc})
+	send(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if app().help {
 		t.Fatal("esc should close help")
 	}
@@ -193,7 +195,7 @@ func TestCtrlCQuitsEverywhere(t *testing.T) {
 		a := NewApp(be)
 		a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 		setup(a)
-		_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+		_, cmd := a.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 		if !isQuit(cmd) {
 			t.Fatal("ctrl+c must quit from every mode")
 		}
@@ -209,7 +211,7 @@ func TestNotesCursorStaysVisible(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	app := a.(*App)
 	for i := 0; i < 60; i++ {
-		a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+		a.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	}
 	rows := app.listRows() - 1 // notesView renders this many rows under the title
 	if app.notesCur < app.notesOff || app.notesCur >= app.notesOff+rows {
@@ -224,7 +226,7 @@ func TestAppEmptySearchNoPanic(t *testing.T) {
 	if len(a.cards) != 0 {
 		t.Fatal("empty query should clear cards")
 	}
-	_ = a.View()
+	_ = a.View().Content
 }
 
 func TestUpdateBannerUsesOneRowAndNamesExactUpgrade(t *testing.T) {
@@ -238,7 +240,7 @@ func TestUpdateBannerUsesOneRowAndNamesExactUpgrade(t *testing.T) {
 	if a.contentH != before-1 {
 		t.Fatalf("content height = %d, want one banner row below %d", a.contentH, before)
 	}
-	view := a.View()
+	view := a.View().Content
 	for _, want := range []string{"v0.12.0 available", "mesh upgrade"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("update view missing %q:\n%s", want, view)

@@ -806,6 +806,11 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	html := strings.ReplaceAll(string(body), "__MESH_BASE__", s.baseHref())
 	html = strings.ReplaceAll(html, "__MESH_SOURCE__", buildinfo.FooterInline())
 	html = strings.ReplaceAll(html, "__MESH_SIGN_IN__", s.browserSignInAttribute(r))
+	teamNav := ""
+	if s.member != nil && s.member.browser != nil {
+		teamNav = `<li><button class="nav" data-view="team" type="button">Team access</button></li>`
+	}
+	html = strings.ReplaceAll(html, "__MESH_TEAM_ACCESS__", teamNav)
 	body = []byte(html)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")

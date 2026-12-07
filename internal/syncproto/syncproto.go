@@ -97,6 +97,12 @@ type SyncRequest struct {
 	// ReuseEvents is a bounded, content-free telemetry outbox. Older hubs ignore this
 	// optional request field; clients delete events only when explicitly acknowledged.
 	ReuseEvents []ReuseEvent `json:"reuse_events,omitempty"`
+	// AccessRevision opts into pull snapshot refreshes after authorization changes.
+	// An empty value requests an initial revision. Omitted keeps legacy behavior.
+	AccessRevision *string `json:"access_revision,omitempty"`
+	// AccessAfter resumes a paged refresh for AccessRevision. Nil means the
+	// refresh is complete, an empty string starts it, and a path resumes after it.
+	AccessAfter *string `json:"access_after,omitempty"`
 }
 
 type ReuseEvent struct {
@@ -126,8 +132,8 @@ type Conflict struct {
 }
 
 // SyncResponse is the reconcile result: the new HEAD, the deltas the client is
-// missing relative to its base, and any conflicts. FullReconcile is set when the
-// client's base was empty or unknown, so deltas carry the whole vault snapshot.
+// missing relative to its base, and any conflicts. FullReconcile means the
+// deltas carry the whole snapshot visible to the client.
 type SyncResponse struct {
 	HeadSHA       string     `json:"head_sha"`
 	Deltas        []Delta    `json:"deltas"`
@@ -147,6 +153,12 @@ type SyncResponse struct {
 	// local copy; the edit simply did not land upstream. Older clients ignore this.
 	Rejected           []string `json:"rejected,omitempty"`
 	AckedReuseEventIDs []string `json:"acked_reuse_event_ids,omitempty"`
+	// AccessRevision describes the authorization view used for this pull. Echo it
+	// only after applying the response. Hubs without this capability omit it.
+	AccessRevision string `json:"access_revision,omitempty"`
+	// AccessAfter is the resume point for this view. A nil cursor completes the
+	// refresh. Echo a nonnil cursor only after applying this response.
+	AccessAfter *string `json:"access_after,omitempty"`
 	// RequestZstd is transport metadata learned from the response headers. It is
 	// persisted by the client but is not part of the JSON protocol.
 	RequestZstd bool `json:"-"`

@@ -141,8 +141,13 @@ func TestSharedScopeMigrationRejectsStaleForeignDuplicateAndPublicPlans(t *testi
 					t.Fatal(err)
 				}
 				encoded = data
-			} else if err := os.WriteFile(name, encoded, mode); err != nil {
-				t.Fatal(err)
+			} else {
+				if err := os.WriteFile(name, encoded, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(name, mode); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if _, err := readSharedScopePlan(root, name, evidenceRevision(encoded)); err == nil {
 				t.Fatal("unsafe plan accepted")

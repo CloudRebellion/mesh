@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bright-interaction/mesh/internal/index"
 )
 
 // Exercise wire dispatch with an indexed store but no graph/retriever. Unlike
@@ -140,7 +142,7 @@ func TestColdFetchKeepsCurrentScopeAndCancellation(t *testing.T) {
 						t.Fatal("cancelled cold fetch returned a result")
 					}
 				} else if !batch {
-					assertSingleFetchUnavailable(t, s, reply)
+					assertFetchRetryable(t, reply)
 				} else {
 					if reply.Error != nil {
 						t.Fatalf("scope denial blocked on startup: %v", reply.Error)
@@ -149,7 +151,7 @@ func TestColdFetchKeepsCurrentScopeAndCancellation(t *testing.T) {
 					if err := json.Unmarshal([]byte(coldFetchWireText(t, reply.Result)), &result); err != nil {
 						t.Fatal(err)
 					}
-					if len(result.Results) != 1 || result.Results[0].Status != "unavailable" || result.Results[0].Text != "" {
+					if !result.IndexLoading || len(result.Results) != 1 || result.Results[0].Status != "unavailable" || result.Results[0].Text != "" {
 						t.Fatal("cold batch leaked a restricted note")
 					}
 				}
@@ -192,6 +194,73 @@ func TestUnknownAndMalformedCallsKeepGraphGate(t *testing.T) {
 	} {
 		if !toolCallNeedsGraph(json.RawMessage(raw)) {
 			t.Fatalf("unrecognized call bypasses graph readiness: %s", raw)
+		}
+	}
+}
+
+func assertFetchRetryable(t *testing.T, reply response) {
+	t.Helper()
+	if reply.Result != nil || reply.Error == nil || reply.Error.Code != codeInternalError || !strings.Contains(reply.Error.Message, "retry") {
+		t.Fatalf("expected a retryable startup error, got %+v", reply)
+	}
+	data, ok := reply.Error.Data.(map[string]any)
+	if !ok || len(data) != 1 || data["retryable"] != true {
+		t.Fatalf("startup error included unexpected data: %+v", reply.Error)
+	}
+}
+
+func TestFetchReportsPendingIndexAndRecovers(t *testing.T) {
+	s := batchFixture(t, 0)
+	s.ready = make(chan struct{})
+	for id, scope := range map[string]string{"allowed": "shared", "restricted": "private"} {
+		body := "---\nid: " + id + "\ntype: note\nscope: [" + scope + "]\n---\n# Fixture\n" + id + " fixture text\n"
+		if err := os.WriteFile(filepath.Join(s.vaultRoot, id+".md"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := WithScopeFilter(t.Context(), &ScopeFilter{AllowedRead: map[string]bool{"shared": true}})
+	fetch := func(id string) response {
+		return coldFetchHTTP(t, s, ctx, "mesh_fetch", map[string]string{"id": id})
+	}
+	assertFetchRetryable(t, fetch("allowed"))
+	if got := batchCall(t, s, ctx, []batchFetchItem{{ID: "allowed"}}, 8000); !got.IndexLoading || len(got.Results) != 1 || got.Results[0].Status != "unavailable" {
+		t.Fatalf("cold batch should report initial loading without returning an unindexed note: %+v", got)
+	}
+
+	if _, _, err := index.ReindexFull(s.store, s.vaultRoot); err != nil {
+		t.Fatal(err)
+	}
+	if text := coldFetchText(t, fetch("allowed"), false); !strings.Contains(text, "allowed fixture text") {
+		t.Fatal("authorized indexed fetch waited for graph readiness")
+	}
+	missing, restricted := fetch("absent"), fetch("restricted")
+	assertFetchRetryable(t, missing)
+	assertFetchRetryable(t, restricted)
+	if missing.Error.Message != restricted.Error.Message {
+		t.Fatalf("startup error distinguishes absent and restricted notes: %v vs %v", missing.Error, restricted.Error)
+	}
+	items := []batchFetchItem{{ID: "absent"}, {ID: "restricted"}, {ID: "allowed"}}
+	for _, loading := range []bool{true, false} {
+		if !loading {
+			close(s.ready)
+		}
+		got := batchCall(t, s, ctx, items, 8000)
+		if got.IndexLoading != loading || len(got.Results) != 3 {
+			t.Fatalf("unexpected batch startup state: %+v", got)
+		}
+		for _, result := range got.Results[:2] {
+			if result.Status != "unavailable" || result.Text != "" {
+				t.Fatalf("absent or restricted note had a distinct response: %+v", result)
+			}
+		}
+		if result := got.Results[2]; result.Status != "ok" || !strings.Contains(result.Text, "allowed fixture text") {
+			t.Fatalf("batch missed the authorized note: %+v", result)
+		}
+	}
+	for _, id := range []string{"absent", "restricted"} {
+		res := fetch(id)
+		if res.Result != nil || res.Error == nil || res.Error.Code != codeInvalidParams || res.Error.Message != "unknown note id" || res.Error.Data != id {
+			t.Fatalf("settled index did not retain the opaque response: %+v", res)
 		}
 	}
 }

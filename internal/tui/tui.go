@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/bright-interaction/mesh/internal/buildinfo"
 	"github.com/bright-interaction/mesh/internal/retrieve"
 	"github.com/bright-interaction/mesh/internal/updatecheck"
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 const (
@@ -57,7 +57,7 @@ func NewApp(be Backend) *App {
 	ti.Placeholder = "search the vault"
 	ti.Prompt = "/ "
 	a := &App{
-		be: be, focus: focusNotes, search: ti, preview: viewport.New(0, 0),
+		be: be, focus: focusNotes, search: ti, preview: viewport.New(viewport.WithWidth(0), viewport.WithHeight(0)),
 		checkUpdate: updatecheck.Default.Check,
 	}
 	a.notes = be.Notes()
@@ -75,7 +75,7 @@ func Run(vaultRoot string) error {
 		fmt.Println("no notes indexed yet. run: mesh index")
 		return nil
 	}
-	_, err = tea.NewProgram(NewApp(be), tea.WithAltScreen()).Run()
+	_, err = tea.NewProgram(NewApp(be)).Run()
 	return err
 }
 
@@ -104,8 +104,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.loadPreview(a.notes[a.notesCur].ID)
 		}
 		return a, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return a.handleKey(msg)
+	case tea.PasteMsg, tea.PasteStartMsg, tea.PasteEndMsg:
+		if a.editing {
+			var cmd tea.Cmd
+			a.search, cmd = a.search.Update(msg)
+			return a, cmd
+		}
 	case updateMsg:
 		a.update = msg.notice
 		a.layout()
@@ -114,7 +120,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
-func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
 	if k == "ctrl+c" { // raw mode delivers ^C as a keystroke, not a signal: always quit
 		return a, tea.Quit
@@ -191,9 +197,9 @@ func (a *App) move(delta int) {
 		a.loadPreview(a.cards[a.cardsCur].NoteID)
 	case focusPreview:
 		if delta < 0 {
-			a.preview.LineUp(-delta)
+			a.preview.ScrollUp(-delta)
 		} else {
-			a.preview.LineDown(delta)
+			a.preview.ScrollDown(delta)
 		}
 	}
 }
@@ -270,15 +276,21 @@ func (a *App) layout() {
 			a.colW[i] = 8
 		}
 	}
-	a.search.Width = a.colW[focusResults] - 3
-	a.preview.Width = a.colW[focusPreview]
-	a.preview.Height = a.contentH - 2 // border top/bottom
+	a.search.SetWidth(a.colW[focusResults] - 3)
+	a.preview.SetWidth(a.colW[focusPreview])
+	a.preview.SetHeight(a.contentH - 2) // border top/bottom
 }
 
 func (a *App) listRows() int { return a.contentH - 2 } // minus border; pane title sits inside
 
 // ---- view ----
-func (a *App) View() string {
+func (a *App) View() tea.View {
+	v := tea.NewView(a.viewContent())
+	v.AltScreen = true
+	return v
+}
+
+func (a *App) viewContent() string {
 	if a.width == 0 {
 		return "starting mesh tui..."
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/bright-interaction/mesh/internal/onboarding"
 	"github.com/bright-interaction/mesh/internal/rerank"
 	"github.com/bright-interaction/mesh/internal/shellpath"
+	"github.com/bright-interaction/mesh/internal/vault"
 	"github.com/spf13/cobra"
 )
 
@@ -299,6 +300,9 @@ func installCmd() *cobra.Command {
 					return fmt.Errorf("--rerank-agent cannot be combined with --remove; use mesh rerank disable %s", shellpath.Quote(vaultAbs))
 				}
 				return removeInstall(client, projAbs)
+			}
+			if err := vault.RequireRoot(vaultAbs); err != nil {
+				return err
 			}
 			if noMCP && rerankAgent != "" {
 				return fmt.Errorf("--rerank-agent needs the local MCP registration; remove --no-mcp")

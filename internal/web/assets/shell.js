@@ -125,6 +125,11 @@
       const target = new URL(link.dataset.signIn, location.href);
       if (target.origin === location.origin && target.pathname === "/auth/oidc/login") {
         link.href = target.href;
+        link.addEventListener("click", () => {
+          const destination = new URL(target.href);
+          if (current === "team") destination.searchParams.set("return_to", "/team");
+          link.href = destination.href;
+        });
         document.getElementById("login-account").hidden = false;
         document.getElementById("login-key-option").open = false;
         document.getElementById("login-sub").textContent = "Sign in with your team's account to continue.";
@@ -169,7 +174,7 @@
 
   const panel = document.getElementById("panel");
   const overlay = document.getElementById("overlay");
-  const navs = Array.from(document.querySelectorAll(".rail-nav .nav"));
+  const navs = Array.from(document.querySelectorAll(".rail-nav .nav[data-view]"));
   const panelViews = Array.from(document.querySelectorAll(".panel-view"));
 
   function panelEl(view) {
@@ -177,7 +182,7 @@
   }
 
   // Proper display labels (so a fallback never mangles an acronym like "API" -> "Api").
-  const LABELS = { graph: "Graph", search: "Search", settings: "Settings", docs: "Docs", api: "API" };
+  const LABELS = { graph: "Graph", search: "Search", settings: "Settings", team: "Team access", docs: "Docs", api: "API" };
   function labelFor(view) { return LABELS[view] || (view.charAt(0).toUpperCase() + view.slice(1)); }
 
   // placeholder for a view whose module did not load (e.g. a stale cache). It tells
@@ -198,6 +203,11 @@
   let current = "graph";
   function route(view) {
     if (!view) view = "graph";
+    if (view === "team" && !navs.some(button => button.dataset.view === "team")) view = "graph";
+    if (current === "team") {
+      if (view === "team") return;
+      if (typeof Mesh.closeTeam === "function") Mesh.closeTeam();
+    }
     current = view;
     navs.forEach((b) => {
       const on = b.dataset.view === view;

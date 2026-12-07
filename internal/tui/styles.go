@@ -3,7 +3,7 @@
 
 package tui
 
-import "github.com/charmbracelet/lipgloss"
+import "charm.land/lipgloss/v2"
 
 // Dark, monochrome-with-one-accent palette, matching `mesh ui`. The accent marks
 // focus + tier-0; community/type stays muted so the content reads first.
